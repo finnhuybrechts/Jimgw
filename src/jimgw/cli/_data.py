@@ -9,9 +9,9 @@ from jimgw.cli._config import (
     GWOSCDataConfig,
     InjectionDataConfig,
 )
-from jimgw.cli._transforms import to_likelihood_space
 from jimgw.core.single_event.data import Data, PowerSpectrum
 from jimgw.core.single_event.detector import GroundBased2G, get_detector_preset
+from jimgw.core.single_event.helpers import to_likelihood_space
 
 logger = logging.getLogger(__name__)
 
@@ -21,38 +21,27 @@ def build_data(
     f_min: float,
     f_max: float,
     waveform=None,
-    time_frame: str = "detector",
 ) -> list[GroundBased2G]:
     """Construct a list of detectors populated with strain data and PSDs.
 
     For injection runs, *waveform* is required and is used to inject the signal.
     """
-    preset = get_detector_preset()
+    preset = get_detector_preset(
+        earth_rotation=data_cfg.earth_rotation,
+        finite_arm_length=data_cfg.finite_arm_length,
+    )
 
     ifos: list[GroundBased2G] = []
-    # Interferometer name -> its name in ``data.detectors`` ("ET" covers ET1-ET3).
-    # PSD/ASD tables are keyed by the latter.
-    config_name: dict[str, str] = {}
     for name in data_cfg.detectors:
         val = preset[name]
-        group = val if isinstance(val, list) else [val]
-        ifos.extend(group)
-        config_name.update({ifo.name: name for ifo in group})
+        ifos.extend(val if isinstance(val, list) else [val])
 
     if isinstance(data_cfg, GWOSCDataConfig):
         _load_gwosc(ifos, data_cfg)
     elif isinstance(data_cfg, InjectionDataConfig):
-        _load_injection(
-            ifos,
-            data_cfg,
-            waveform,
-            config_name=config_name,
-            f_min=f_min,
-            f_max=f_max,
-            time_frame=time_frame,
-        )
+        _load_injection(ifos, data_cfg, waveform, f_min=f_min, f_max=f_max)
     elif isinstance(data_cfg, FileDataConfig):
-        _load_files(ifos, data_cfg, config_name=config_name)
+        _load_files(ifos, data_cfg)
     else:
         assert_never(data_cfg)
 
@@ -106,10 +95,8 @@ def _load_injection(
     cfg: InjectionDataConfig,
     waveform,
     *,
-    config_name: dict[str, str],
     f_min: float,
     f_max: float,
-    time_frame: str = "detector",
 ) -> None:
     noise_key = None
     if not cfg.zero_noise:
@@ -120,7 +107,7 @@ def _load_injection(
     for ifo in ifos:
         # The PSD is set once, here.  The injected noise is drawn from it and the
         # likelihood reads it back, so both always use the same PSD.
-        psd = _read_psd(cfg, config_name[ifo.name])
+        psd = _read_psd(cfg, ifo.name)
         if psd is None:
             ifo.load_and_set_psd()
         else:
@@ -145,20 +132,13 @@ def _load_injection(
             )
 
     # The conversion reads the trigger time from the data, so the segments come first.
-    parameters = to_likelihood_space(
-        cfg.injection_parameters,
-        waveform_f_ref=waveform.f_ref,
-        ifos=ifos,
-        time_frame=time_frame,
-    )
+    parameters = to_likelihood_space(cfg.injection_parameters, ifos, waveform)
     for ifo in ifos:
         logger.info("Injecting signal into %s", ifo.name)
         ifo.inject_signal(waveform, parameters)
 
 
-def _load_files(
-    ifos: list[GroundBased2G], cfg: FileDataConfig, *, config_name: dict[str, str]
-) -> None:
+def _load_files(ifos: list[GroundBased2G], cfg: FileDataConfig) -> None:
     for ifo in ifos:
         strain_path = cfg.strain_files[ifo.name]
         channel = cfg.strain_channels.get(ifo.name)
@@ -168,6 +148,6 @@ def _load_files(
         strain.trigger_time = cfg.trigger_time
         ifo.set_data(strain)
 
-        psd = _read_psd(cfg, config_name[ifo.name])
+        psd = _read_psd(cfg, ifo.name)
         assert psd is not None  # FileDataConfig requires psd_files or asd_files
         ifo.set_psd(psd)

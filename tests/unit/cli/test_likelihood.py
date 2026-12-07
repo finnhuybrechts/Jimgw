@@ -48,13 +48,11 @@ def detectors():
     return ifos
 
 
-def build(config, ifos, prior=None, time_frame="geocentric"):
+def build(config, ifos, prior=None):
     return build_likelihood(
         LikelihoodConfig.model_validate({"f_min": 20.0, "f_max": 1024.0, **config}),
         ifos,
         RippleIMRPhenomD(f_ref=20.0),
-        20.0,
-        time_frame,
         prior,
         [],
         None,
@@ -100,6 +98,7 @@ def test_the_distance_prior_is_passed_on(detectors):
     assert len(likelihood.log_weights) == 50
 
 
+@pytest.mark.slow
 def test_the_heterodyne_likelihood_uses_the_provided_reference(detectors):
     likelihood = build(
         {
@@ -135,12 +134,12 @@ class TestMultibandTimeWindowFromTheDetectorTimePrior:
     def prior(upper):
         return CombinePrior([UniformPrior(-0.1, upper, ["t_det"])])
 
+    @pytest.mark.slow
     def test_time_offset_and_delta_f_end_follow_the_prior_bounds(self, detectors):
         likelihood = build(
             {"multiband": {"reference_chirp_mass": 20.0}},
             detectors,
             prior=self.prior(0.1),
-            time_frame="H1",
         )
         t_end = detectors[0].data.end_time - detectors[0].data.trigger_time
         assert isinstance(likelihood, MultibandedTransientLikelihoodFD)
@@ -151,6 +150,7 @@ class TestMultibandTimeWindowFromTheDetectorTimePrior:
             100.0 / (t_end - 0.1 - EARTH_RADIUS_LIGHT_S)
         )
 
+    @pytest.mark.slow
     def test_explicit_values_are_not_overridden(self, detectors):
         likelihood = build(
             {
@@ -162,7 +162,6 @@ class TestMultibandTimeWindowFromTheDetectorTimePrior:
             },
             detectors,
             prior=self.prior(0.1),
-            time_frame="H1",
         )
         assert likelihood.time_offset == 2.5
         assert likelihood.delta_f_end == 40.0
@@ -173,5 +172,4 @@ class TestMultibandTimeWindowFromTheDetectorTimePrior:
                 {"multiband": {"reference_chirp_mass": 20.0}},
                 detectors,
                 prior=self.prior(2.5),
-                time_frame="H1",
             )

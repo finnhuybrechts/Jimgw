@@ -12,6 +12,7 @@ import logging
 from pathlib import Path
 from typing import Annotated, Literal, Optional, Union
 
+import numpy as np
 from pydantic import (
     BaseModel,
     Discriminator,
@@ -26,7 +27,7 @@ from jimgw.cli._utils import (
     DETECTOR_SKY_PARAMS,
     EQUATORIAL_SKY_PARAMS,
     J_FRAME_SPIN_PARAMS,
-    SUPPORTED_DETECTORS,
+    PRESET_DETECTOR_NAMES,
 )
 
 # SamplerConfig is safe to import here — samplers/config.py only uses numpy.
@@ -44,6 +45,8 @@ class _DataBase(BaseModel):
     model_config = {"extra": "forbid", "allow_inf_nan": False}
     detectors: list[str]
     trigger_time: float = Field(allow_inf_nan=False)
+    earth_rotation: bool = False
+    finite_arm_length: bool = False
 
     # ------------------------------------------------------------------
     # Validation
@@ -54,16 +57,28 @@ class _DataBase(BaseModel):
     def _check_detectors(cls, v: list[str]) -> list[str]:
         if not v:
             raise ValueError("data.detectors must be a non-empty list")
-        unknown = [d for d in v if d not in SUPPORTED_DETECTORS]
+        unknown = [d for d in v if d not in PRESET_DETECTOR_NAMES]
         if unknown:
             raise ValueError(
                 f"Unknown detector name(s): {unknown}. "
-                f"Supported: {sorted(SUPPORTED_DETECTORS)}"
+                f"Supported: {sorted(PRESET_DETECTOR_NAMES)}"
             )
         if len(v) != len(set(v)):
             duplicates = [d for d in set(v) if v.count(d) > 1]
             raise ValueError(f"Duplicate detector name(s): {duplicates}")
         return v
+
+    @model_validator(mode="after")
+    def _check_response_options(self) -> "_DataBase":
+        # Only ET, ET_2L and CE have these responses; elsewhere the keys do nothing.
+        if (self.earth_rotation or self.finite_arm_length) and not (
+            set(self.detectors) & {"ET", "ET_2L", "CE"}
+        ):
+            raise ValueError(
+                "earth_rotation and finite_arm_length apply only to ET, ET_2L and "
+                f"CE, none of which is in data.detectors {self.detectors}."
+            )
+        return self
 
 
 class GWOSCDataConfig(_DataBase):
@@ -99,9 +114,9 @@ class _PSDSourceBase(_DataBase):
     """PSD or ASD files, shared by the data types that read one from disk.
 
     ``psd_files`` holds PSD values and ``asd_files`` holds ASD values (squared on
-    load); they are mutually exclusive.  Each maps a name from ``detectors`` to a
-    file in any format ``PowerSpectrum.from_file`` reads.  One ``ET`` entry covers
-    all three ET interferometers.
+    load); they are mutually exclusive.  Each maps every detector to a file in any
+    format ``PowerSpectrum.from_file`` reads, with ``ET`` and ``ET_2L`` named by
+    their individual detectors (``ET1``-``ET3``, ``ET_Sar`` and ``ET_EMR``).
     """
 
     psd_files: Optional[dict[str, Path]] = None  # detector_name -> PSD file
@@ -117,16 +132,17 @@ class _PSDSourceBase(_DataBase):
             raise ValueError(
                 "psd_files and asd_files are mutually exclusive; set at most one."
             )
+        names = [name for d in self.detectors for name in PRESET_DETECTOR_NAMES[d]]
         for field, table in (
             ("psd_files", self.psd_files),
             ("asd_files", self.asd_files),
         ):
             if table is None:
                 continue
-            missing = [d for d in self.detectors if d not in table]
+            missing = [name for name in names if name not in table]
             if missing:
                 raise ValueError(f"{field} missing for: {missing}")
-            unknown = sorted(set(table) - set(self.detectors))
+            unknown = sorted(set(table) - set(names))
             if unknown:
                 raise ValueError(f"{field} has unknown detector names: {unknown}")
             for detector, path in table.items():
@@ -173,8 +189,9 @@ class FileDataConfig(_PSDSourceBase):
     ``strain_channels`` to map detector names to channel strings; if omitted,
     common LIGO/Virgo preset channel names are tried automatically for GWF files.
 
-    With ``detectors = ["ET"]``, strain files and channels use the individual
-    interferometer names ``ET1``, ``ET2`` and ``ET3``; the PSD/ASD uses ``ET``.
+    With ``detectors = ["ET"]``, strain files, channels and PSD/ASD files use the
+    individual detector names ``ET1``, ``ET2`` and ``ET3``; with ``["ET_2L"]``,
+    ``ET_Sar`` and ``ET_EMR``.
     """
 
     type: Literal["file"] = "file"
@@ -192,13 +209,8 @@ class FileDataConfig(_PSDSourceBase):
         strain_detectors = {
             name
             for detector in self.detectors
-            for name in (("ET1", "ET2", "ET3") if detector == "ET" else (detector,))
+            for name in PRESET_DETECTOR_NAMES[detector]
         }
-        if "ET" in self.strain_files or "ET" in self.strain_channels:
-            raise ValueError(
-                "ET strain_files and strain_channels must use the individual "
-                "interferometer names ET1, ET2 and ET3; only PSD/ASD files use ET."
-            )
         missing_strain = sorted(strain_detectors - set(self.strain_files))
         if missing_strain:
             raise ValueError(f"strain_files missing for: {missing_strain}")
@@ -208,7 +220,7 @@ class FileDataConfig(_PSDSourceBase):
         ):
             unknown = sorted(set(names) - strain_detectors)
             if unknown:
-                raise ValueError(f"{field} has unknown interferometer names: {unknown}")
+                raise ValueError(f"{field} has unknown detector names: {unknown}")
         if self.psd_files is None and self.asd_files is None:
             raise ValueError("provide psd_files or asd_files (exactly one of the two)")
         return self
@@ -229,7 +241,9 @@ Approximant = Literal[
     "IMRPhenomD",
     "IMRPhenomD_NRTidalv2",
     "IMRPhenomHM",
+    "IMRPhenomNSBH",
     "IMRPhenomPv2",
+    "IMRPhenomPv2_NRTidalv2",
     "IMRPhenomXAS",
     "IMRPhenomXAS_NRTidalv3",
     "IMRPhenomXHM",
@@ -388,17 +402,14 @@ class SamplingConfig(BaseModel):
 
     model_config = {"extra": "forbid", "allow_inf_nan": False}
 
-    time_frame: str = "detector"
-    """Detector name to sample arrival time in (e.g. "H1"). Special values:
-    - ``"detector"`` (default): use the first entry in data.detectors.
-    - ``"geocentric"``: sample t_c directly without a time sample transform.
-    Only used when ``t_c`` is in the prior."""
+    detector_frame_time: bool = True
+    """Sample the arrival time at the first detector in data.detectors (default)
+    instead of the geocentric ``t_c``.  Only used when ``t_c`` is in the prior."""
 
-    sky_frame: Literal["detector", "geocentric"] = "detector"
-    """Sampling space for sky position.
-    - ``"detector"``: sample in azimuth/zenith (default, better mixing).
-    - ``"geocentric"``: sample directly in ra/dec.
-    Only used when ``ra``/``dec`` are in the prior."""
+    detector_frame_sky: bool = True
+    """Sample the sky position as azimuth/zenith relative to the detector baseline
+    (default, better mixing) instead of ra/dec.  Only used when ``ra``/``dec`` are
+    in the prior."""
 
 
 # ----------------------------------------------------------------------
@@ -652,17 +663,18 @@ class PipelineConfig(BaseModel):
         if not isinstance(self.data, InjectionDataConfig):
             return self
         inj = set(self.data.injection_parameters)
-        if "t_det" in inj and self.sampling.time_frame == "geocentric":
+        if "t_det" in inj and not self.sampling.detector_frame_time:
             raise ValueError(
-                "injection_parameters uses 't_det' but [sampling].time_frame = "
-                "'geocentric'. Use 't_c' in injection_parameters, or set "
-                "time_frame to 'detector' or a specific detector name."
+                "injection_parameters uses 't_det' but [sampling].detector_frame_time = "
+                "false. Use 't_c' in injection_parameters, or set "
+                "detector_frame_time = true."
             )
-        if inj & DETECTOR_SKY_PARAMS and self.sampling.sky_frame != "detector":
+        if inj & DETECTOR_SKY_PARAMS and not self.sampling.detector_frame_sky:
             raise ValueError(
                 "injection_parameters uses detector-frame sky position "
-                "('azimuth'/'zenith') but [sampling].sky_frame != 'detector'. "
-                "Use 'ra'/'dec' in injection_parameters, or set sky_frame = 'detector'."
+                "('azimuth'/'zenith') but [sampling].detector_frame_sky = false. "
+                "Use 'ra'/'dec' in injection_parameters, or set "
+                "detector_frame_sky = true."
             )
         if inj & J_FRAME_SPIN_PARAMS and "phase_c" not in inj:
             raise ValueError(
@@ -737,11 +749,11 @@ class PipelineConfig(BaseModel):
                 "Sky parametrizations are mutually exclusive: "
                 "cannot have both ra/dec and azimuth/zenith in [prior]."
             )
-        if has_detector_sky and self.sampling.sky_frame == "geocentric":
+        if has_detector_sky and not self.sampling.detector_frame_sky:
             raise ValueError(
-                "azimuth/zenith are in [prior] but sky_frame='geocentric' requests "
+                "azimuth/zenith are in [prior] but detector_frame_sky = false requests "
                 "equatorial-sky sampling. Either remove azimuth/zenith from [prior] "
-                "and use ra/dec, or set sky_frame='detector'."
+                "and use ra/dec, or set detector_frame_sky = true."
             )
 
         has_geocentric_time = "t_c" in prior_keys
@@ -751,35 +763,23 @@ class PipelineConfig(BaseModel):
                 "Time parametrizations are mutually exclusive: "
                 "cannot have both t_c and t_det in [prior]."
             )
-        if has_detector_time and self.sampling.time_frame == "geocentric":
+        if has_detector_time and not self.sampling.detector_frame_time:
             raise ValueError(
-                "t_det is in [prior] but time_frame='geocentric' requests geocentric-time "
-                "sampling. Either remove t_det from [prior] and use t_c, or set "
-                "time_frame to 'detector' or a specific detector name."
+                "t_det is in [prior] but detector_frame_time = false requests "
+                "geocentric-time sampling. Either remove t_det from [prior] and use "
+                "t_c, or set detector_frame_time = true."
             )
 
         return self
 
     @model_validator(mode="after")
     def _validate_sampling_ifo_consistency(self) -> "PipelineConfig":
-        if (
-            self.sampling.time_frame not in ("detector", "geocentric")
-            and self.sampling.time_frame not in self.data.detectors
-        ):
-            raise ValueError(
-                f"[sampling] time_frame={self.sampling.time_frame!r} is not in "
-                f"data.detectors {self.data.detectors}"
-            )
-
         prior_keys = frozenset(self.prior.root.keys())
         has_sky_params = bool(
             prior_keys & (EQUATORIAL_SKY_PARAMS | DETECTOR_SKY_PARAMS)
         )
-        if (
-            has_sky_params
-            and self.sampling.sky_frame == "detector"
-            and len(self.data.detectors) < 2
-        ):
+        n_detectors = sum(len(PRESET_DETECTOR_NAMES[d]) for d in self.data.detectors)
+        if has_sky_params and self.sampling.detector_frame_sky and n_detectors < 2:
             raise ValueError(
                 "Sky position sampling in detector frame requires at least 2 detectors; "
                 f"got {self.data.detectors}"
@@ -805,15 +805,31 @@ class PipelineConfig(BaseModel):
 
         if (
             "t_c" in prior_keys
-            and self.sampling.time_frame != "geocentric"
+            and self.sampling.detector_frame_time
             and not isinstance(self.prior.root["t_c"], UniformSpec)
         ):
             raise ValueError(
                 "NS AW sampler: the 't_c' prior must be 'uniform' for automatic "
                 "conversion to 't_det'. Either use a uniform t_c prior, set "
-                "[sampling] time_frame = 'geocentric' to sample t_c directly, or "
+                "[sampling] detector_frame_time = false to sample t_c directly, or "
                 "replace 't_c' with 't_det' in [prior]."
             )
+
+        if self.sampling.detector_frame_sky and EQUATORIAL_SKY_PARAMS <= prior_keys:
+            ra, dec = self.prior.root["ra"], self.prior.root["dec"]
+            isotropic = (
+                isinstance(ra, UniformSpec)
+                and np.isclose(ra.max - ra.min, 2 * np.pi)
+                and isinstance(dec, CosineSpec)
+            )
+            if not isotropic:
+                raise ValueError(
+                    "NS AW sampler: with [sampling] detector_frame_sky = true, 'ra'/'dec' "
+                    "in [prior] must be isotropic ('ra' uniform over one period, 'dec' "
+                    "cosine). Either use such a prior, put the prior on 'azimuth'/'zenith' "
+                    "instead, or set [sampling] detector_frame_sky = false to map "
+                    "ra/dec directly."
+                )
 
         return self
 
