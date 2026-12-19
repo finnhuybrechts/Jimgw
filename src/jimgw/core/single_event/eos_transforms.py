@@ -230,8 +230,8 @@ class HubbleConstantSpectralRepamEOSParametersToTidalDeformabilitiesTransform(Nt
             # ALSO ADD left=jnp.nan (FOR m_source < m_min, WHICH IS DETERMINED BY min_nsat)?????????
             # BECAUSE NSs WITH SUCH A LOW MASS MIGHT BE UNPHYSICAL AS WELL? (BUT THIS IS DEPENDEND ON min_nsat!!!!)
             
-            lambda_1 = jnp.interp(m1 / (1 + z), family.masses, family.lambdas, right=jnp.nan)
-            lambda_2 = jnp.interp(m2 / (1 + z), family.masses, family.lambdas, right=jnp.nan)
+            lambda_1 = jnp.interp(m1 / (1 + z), family.masses, family.lambdas, left=jnp.nan, right=jnp.nan)
+            lambda_2 = jnp.interp(m2 / (1 + z), family.masses, family.lambdas, left=jnp.nan, right=jnp.nan)
             
             # Only positive Lambda values are physical
             lambda_1 = jnp.where(lambda_1 > 0, lambda_1, jnp.nan)
