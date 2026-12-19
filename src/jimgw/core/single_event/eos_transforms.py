@@ -71,12 +71,33 @@ class HubbleConstantEOSParametersToTidalDeformabilitiesTransform(NtoMTransform):
             # construct_family returns interpolated masses, radii and lambdas on a mass grid
             
             family = tov_solver.construct_family(eos_data, ndat=ndat, min_nsat=min_nsat)
-            # when m_source > M_TOV, return 0 (\Lambda = 0, BH) because NSs with M > M_TOV are BHs
-            lambda_1 = jnp.interp(m1 / (1 + z), family.masses, family.lambdas, left='extrapolate', right='extrapolate') #right=0.0)
+            mtov = jnp.max(family.masses)
+            
+            mass_1_source = m1 / (1 + z)
+            mass_2_source = m2 / (1 + z)
+            
+            # set lambda = jnp.nan when m_source > mtov
+            # ALSO ADD left=jnp.nan (FOR m_source < m_min, WHICH IS DETERMINED BY min_nsat)?????????
+            # BECAUSE NSs WITH SUCH A LOW MASS MIGHT BE UNPHYSICAL AS WELL? (BUT THIS IS DEPENDEND ON min_nsat!!!!)
+            
+            lambda_1 = jnp.interp(m1 / (1 + z), family.masses, family.lambdas, left=jnp.nan, right=jnp.nan)
+            lambda_2 = jnp.interp(m2 / (1 + z), family.masses, family.lambdas, left=jnp.nan, right=jnp.nan)
+            
+            # Only positive Lambda values are physical
             lambda_1 = jnp.where(lambda_1 > 0, lambda_1, jnp.nan)
-            lambda_2 = jnp.interp(m2 / (1 + z), family.masses, family.lambdas, left='extrapolate', right='extrapolate')#right=0.0) 
-            lambda_2 = jnp.where(lambda_2 > 0, lambda_2, jnp.nan)#These lines can be made shorter ?
-            return {"lambda_1": lambda_1, "lambda_2": lambda_2, "m1_source": m1 / (1 + z), "m2_source": m2 / (1 + z), "z": z, "m1":m1, "m2":m2}
+            lambda_2 = jnp.where(lambda_2 > 0, lambda_2, jnp.nan) 
+            
+            
+            # other option (commented out below): set lambda = 0 when m > mtov for unbroken EOSs, to include black holes 
+            # (more consistent with jester? see eg here: https://github.com/finnhuybrechts/jester/blob/main/jesterTOV/inference/likelihoods/gw.py#L130)
+            
+            #lambda_1 = jnp.interp(mass_1_source, family.masses, family.lambdas)
+            #lambda_1 = jnp.where(lambda_1 > 0, jnp.where(mass_1_source > mtov, 0.0, lambda_1), jnp.nan)
+            
+            #lambda_2 = jnp.interp(mass_2_source, family.masses, family.lambdas)
+            #lambda_2 = jnp.where(lambda_2 > 0, jnp.where(mass_2_source > mtov, 0.0, lambda_2), jnp.nan)
+            
+            return {"lambda_1": lambda_1, "lambda_2": lambda_2, "m1_source": mass_1_source, "m2_source": mass_2_source, "z": z, "m1":m1, "m2":m2, "m_min": jnp.min(family.masses), "mtov": mtov}
 
         self.transform_func = named_transform
         
@@ -137,9 +158,19 @@ class HubbleConstantMMCSEEOSParametersToTidalDeformabilitiesTransform(NtoMTransf
             # construct_family returns interpolated masses, radii and lambdas on a mass grid
             
             family = tov_solver.construct_family(eos_data, ndat=ndat_TOV, min_nsat=min_nsat_TOV)
-            # when m_source > M_TOV, return 0 (\Lambda = 0, BH) because NSs with M > M_TOV are BHs
-            lambda_1 = jnp.interp(m1 / (1 + z), family.masses, family.lambdas, right=0.0)
-            lambda_2 = jnp.interp(m2 / (1 + z), family.masses, family.lambdas, right=0.0)
+            mtov = jnp.max(family.masses)
+            
+            mass_1_source = m1 / (1 + z)
+            mass_2_source = m2 / (1 + z)
+            
+            # set lambda = jnp.nan when m_source > mtov
+            
+            lambda_1 = jnp.interp(m1 / (1 + z), family.masses, family.lambdas, left=jnp.nan, right=jnp.nan)
+            lambda_2 = jnp.interp(m2 / (1 + z), family.masses, family.lambdas, left=jnp.nan, right=jnp.nan)
+            
+            # Only positive Lambda values are physical
+            lambda_1 = jnp.where(lambda_1 > 0, lambda_1, jnp.nan)
+            lambda_2 = jnp.where(lambda_2 > 0, lambda_2, jnp.nan) 
             return {"lambda_1": lambda_1, "lambda_2": lambda_2}
 
         self.transform_func = named_transform
@@ -190,11 +221,22 @@ class HubbleConstantSpectralRepamEOSParametersToTidalDeformabilitiesTransform(Nt
             # construct_family returns interpolated masses, radii and lambdas on a mass grid
             
             family = tov_solver.construct_family(eos_data, ndat=ndat, min_nsat=min_nsat)
-            # when m_source > M_TOV, return 0 (\Lambda = 0, BH) because NSs with M > M_TOV are BHs
-            lambda_1 = jnp.interp(m1 / (1 + z), family.masses, family.lambdas, left='extrapolate', right='extrapolate') #right=0.0)
+            mtov = jnp.max(family.masses)
+            
+            mass_1_source = m1 / (1 + z)
+            mass_2_source = m2 / (1 + z)
+            
+            # set lambda = jnp.nan when m_source > mtov
+            # ALSO ADD left=jnp.nan (FOR m_source < m_min, WHICH IS DETERMINED BY min_nsat)?????????
+            # BECAUSE NSs WITH SUCH A LOW MASS MIGHT BE UNPHYSICAL AS WELL? (BUT THIS IS DEPENDEND ON min_nsat!!!!)
+            
+            lambda_1 = jnp.interp(m1 / (1 + z), family.masses, family.lambdas, right=jnp.nan)
+            lambda_2 = jnp.interp(m2 / (1 + z), family.masses, family.lambdas, right=jnp.nan)
+            
+            # Only positive Lambda values are physical
             lambda_1 = jnp.where(lambda_1 > 0, lambda_1, jnp.nan)
-            lambda_2 = jnp.interp(m2 / (1 + z), family.masses, family.lambdas, left='extrapolate', right='extrapolate')#right=0.0) 
-            lambda_2 = jnp.where(lambda_2 > 0, lambda_2, jnp.nan)#These lines can be made shorter ?
-            return {"lambda_1": lambda_1, "lambda_2": lambda_2, "m1_source": m1 / (1 + z), "m2_source": m2 / (1 + z), "z": z, "m1":m1, "m2":m2}                                          #Maybe I should also add the gamma_i's as output so I can plot them???? --> Can be done with get_required_parameters in jesterTOV/eos/spectral/spectral_decomposition.py I think
+            lambda_2 = jnp.where(lambda_2 > 0, lambda_2, jnp.nan) 
+            
+            return {"lambda_1": lambda_1, "lambda_2": lambda_2, "m1_source": mass_1_source, "m2_source": mass_2_source, "z": z, "m1":m1, "m2":m2}                                          #Maybe I should also add the gamma_i's as output so I can plot them???? --> Can be done with get_required_parameters in jesterTOV/eos/spectral/spectral_decomposition.py I think
 
         self.transform_func = named_transform
