@@ -34,23 +34,14 @@ class HubbleConstantEOSParametersToTidalDeformabilitiesTransform(NtoMTransform):
     def __repr__(self):
         return f"HubbleConstantEOSParametersToTidalDeformabilitiesTransform(name_mapping={self.name_mapping})"
 
-    def __init__(self, Omega_m: float = 0.30966, Omega_b: float = 0.04897, Omega_k: float = 0.0, sigma8: float = 0.8102, n_s: float = 0.9665, ndat: int = 500, min_nsat: float = 0.75):
+    def __init__(self, Omega_m: float = 0.30966, Omega_b: float = 0.04897, Omega_k: float = 0.0, sigma8: float = 0.8102, n_s: float = 0.9665, ndat: int = 100, min_nsat: float = 0.75):
                 
         # cosmology values from 	https://doi.org/10.1051/0004-6361/201833910 and https://docs.astropy.org/en/latest/api/astropy.cosmology.realizations.Planck18.html
         gamma_names = ["gamma_0", "gamma_1", "gamma_2", "gamma_3"]
         super().__init__((["H0"] + gamma_names, ["lambda_1", "lambda_2"]))
 
-        # ENG reference values (Lindblom 2010); class attributes, so set once here
-        # standard jester class attributes (p0, e0, xmax) are overwritten to satisfy the 
-        # spectral decomposition parametrisation of ENG
-        # might want to change this!!!! so that the attributes are not overwritten
-
         ##TODO: expand this class such that also MM EOS parametrisation etc can be used
-        
-        #G_cgs, c_cgs = 6.67430e-8, 2.99792458e10                                                         # commented out
-        #SpectralDecomposition_EOS_model.p0_geom = 1.33e33 * G_cgs / c_cgs**4 * 1e4                       # commented out
-        #SpectralDecomposition_EOS_model.e0_geom = 2.04e14 * G_cgs / c_cgs**2 * 1e4                       # commented out
-        #SpectralDecomposition_EOS_model.xmax = 6.35                                                      # commented out
+
         eos = SpectralDecomposition_EOS_model(crust_name='DH')
         tov_solver = GRTOVSolver()
 
